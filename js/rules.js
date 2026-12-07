@@ -441,43 +441,63 @@ export function goalSuggestion(daysMap, goals, s, today) {
   return null;
 }
 
-// ---------- 주간 계획 카드 ----------
-// 이번 주 계획이 없고 주의 첫 이틀(월 시작: 월·화 / 일 시작: 일·월)이면 이번 주,
-// 주의 마지막 날 저녁(18시~, 월 시작: 일 / 일 시작: 토)이면 다음 주 것. 아니면 null
-export function weekPlanPrompt(weekPlans, today, hour, wso = 1) {
-  const ws = weekStartOf(today, wso);
-  const pos = weekPos(today, wso);
-  const has = (k) => !!weekPlans[k] && !weekPlans[k].auto;
-  if (pos <= 1 && !has(ws)) return ws;
-  if (pos === 6 && hour >= 18 && !has(addDays(ws, 7))) return addDays(ws, 7);
-  return null;
+// ---------- 이번 주 음주 계획 (v1.5) ----------
+// 음주 계획 = 그날의 상한 계획(day.plan) 하나로 통일했다.
+// (v1.4까지 주 초에 "마실 날"만 찍던 주간 계획 카드와 weekPlans 저장소는 v1.5에서 쓰지 않는다. 백업 호환을 위해 저장소만 남김)
+export const hasPlan = (day) => !!(day && day.plan);
+// 그 주(ws 시작)에서 계획이 있는 날짜들
+export const plannedDates = (daysMap, ws) => weekDates(ws).filter((d) => hasPlan(daysMap[d]));
+
+// 목표 탭 "이번 주 음주 계획" 7줄. 오늘(하루 시작 시각 반영한 날짜) 이후만 넣기·고치기 가능
+// kind: plan(계획 있음) / empty(계획 없음) / past(지난 날, 계획 있었음) / pastNone(지난 날, 계획 없었음)
+export function weekPlanRows(daysMap, ws, today) {
+  return weekDates(ws).map((date) => {
+    const day = daysMap[date];
+    const plan = hasPlan(day) ? day.plan : null;
+    const past = date < today;
+    return { date, plan, past, isToday: date === today, editable: !past, kind: past ? (plan ? 'past' : 'pastNone') : plan ? 'plan' : 'empty' };
+  });
+}
+// 카드 머리: 계획 일수, 그 주 목표, 목표보다 많은 일수(막지 않고 알려만 줌)
+export function weekPlanSummary(daysMap, goals, ws) {
+  const goal = goalForWeek(goals, ws);
+  const count = plannedDates(daysMap, ws).length;
+  return { count, goal, over: goal ? Math.max(0, count - goal.weeklyDrinkDaysMax) : 0 };
+}
+// "소주 4잔 · 23:00 귀가 · 무알콜 교대"
+export function planText(plan, unit) {
+  if (!plan) return '';
+  return `${fmtAmount(plan.limitG, unit)}${plan.homeBy ? ` · ${plan.homeBy} 귀가` : ''}${plan.altNonAlc ? ' · 무알콜 교대' : ''}`;
+}
+// 지난 날 한 줄: "계획 4잔 → 실제 5잔 ▲" / "계획 4잔 → 안 마심 ○" / "계획 4잔 → 미입력" / 계획 없었으면 "–"
+export function pastPlanText(day, s) {
+  if (!hasPlan(day)) return '–';
+  const head = `계획 ${fmtCount(day.plan.limitG, s.unit)} → `;
+  const r = dayResult(day, s);
+  if (r === 'none') return `${head}미입력`;
+  if (r === 'sober') return `${head}안 마심 ${RESULT_SYMBOL.sober}`;
+  return `${head}실제 ${fmtCount(day.alcoholG, s.unit)} ${RESULT_SYMBOL[r]}`;
 }
 
-// v1.4 한 주 시작을 바꿀 때 주간 계획을 새 기준으로 다시 묶는다(찍어 둔 "마실 날"은 그대로 남김).
-// 새 주마다 그 주에 든 마실 날을 모은다. 예전 계획의 주와 4일 이상 겹치는 새 주(시작일 차이 3일 이하)는 계획을 세운 주로 본다.
-// skipped는 겹친 예전 계획이 모두 건너뛰기였고 마실 날이 없을 때만 true
-export function regroupWeekPlans(plans, wso) {
-  const out = {};
-  // auto: 마실 날만 옮겨 와서 생긴 줄(그 주에 계획을 세운 것은 아님 → 주간 계획 카드는 계속 뜬다)
-  const get = (ws) => out[ws] || (out[ws] = { weekStart: ws, plannedDays: [], skipped: true, auto: true, createdAt: null });
-  for (const p of plans || []) {
-    if (!p || !isDateStr(p.weekStart)) continue;
-    if (!p.auto) {
-      const ws = weekStartOf(p.weekStart, wso);
-      const w = get(daysBetween(ws, p.weekStart) <= 3 ? ws : addDays(ws, 7));
-      w.auto = false;
-      if (!p.skipped) w.skipped = false;
-      if (p.createdAt && (!w.createdAt || p.createdAt < w.createdAt)) w.createdAt = p.createdAt;
-    }
-    for (const d of p.plannedDays || []) {
-      if (!isDateStr(d)) continue;
-      const x = get(weekStartOf(d, wso));
-      if (!x.plannedDays.includes(d)) x.plannedDays.push(d);
-      if (p.createdAt && (!x.createdAt || p.createdAt < x.createdAt)) x.createdAt = p.createdAt;
+// v1.5 옮기기: 예전 주간 계획에서 찍어 둔 마실 날 중 오늘 이후이고 그날 계획이 없으면,
+// 그 주 목표의 술자리 상한 기본값 + 귀가 23:00으로 그날 계획을 만든다. 지난 날은 옮기지 않는다.
+// 바꿀 하루 기록 배열을 돌려준다(입력은 바꾸지 않음). 이미 계획이 있으면 건드리지 않으므로 두 번 실행해도 같다.
+export function migrateWeekPlans(weekPlans, daysMap, goals, s, today, nowIso = new Date().toISOString()) {
+  const wso = wsoOf(s);
+  const out = [];
+  const seen = new Set();
+  const list = Array.isArray(weekPlans) ? weekPlans : Object.values(weekPlans || {});
+  for (const w of list) {
+    for (const date of (w && w.plannedDays) || []) {
+      if (!isDateStr(date) || date < today || seen.has(date)) continue;
+      seen.add(date);
+      const cur = daysMap[date];
+      if (hasPlan(cur)) continue;
+      const goal = goalForWeek(goals, weekStartOf(date, wso), wso) || DEFAULT_GOAL;
+      out.push({ ...(cur || emptyDay(date)), date, plan: { limitG: goal.defaultLimitG, homeBy: '23:00', altNonAlc: false, note: '주간 계획에서 옮김', createdAt: nowIso }, updatedAt: nowIso });
     }
   }
-  return Object.values(out).map((w) => ({ ...w, plannedDays: w.plannedDays.sort(), skipped: w.plannedDays.length ? false : w.skipped, createdAt: w.createdAt || new Date(0).toISOString() }))
-    .sort((a, b) => (a.weekStart < b.weekStart ? -1 : 1));
+  return out.sort((a, b) => (a.date < b.date ? -1 : 1));
 }
 
 // ---------- 상한 정하기 안내 ----------

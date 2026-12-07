@@ -53,11 +53,11 @@ export function render(root, d, ctx) {
     const future = date > d.today;
     const ws = R.weekStartOf(date, wso);
     const goal = R.goalForWeek(d.goals, ws);
-    const planned = future && (((d.weekPlans[ws] && d.weekPlans[ws].plannedDays) || []).includes(date) || !!(day && day.plan));
+    const planned = future && R.hasPlan(day); // v1.5: 음주 계획 = 그날 상한 계획(day.plan)
     const viol = goal && (goal.dryWeekdays || []).includes(R.weekdayIdx(date)) && R.isDrinkDay(day);
     const n = Number(date.slice(8));
     let c;
-    if (future) c = { cls: 'st-future', amount: planned ? '•' : '', sym: '', label: planned ? '마실 날로 정함' : '' };
+    if (future) c = { cls: 'st-future', amount: planned ? '•' : '', sym: '', label: planned ? '음주 계획 있음' : '' };
     else c = cellContent(day, s, u);
     return `<button type="button" class="cell ${c.cls} ${date === d.today ? 'is-today' : ''} ${date === view.selected ? 'is-sel' : ''}" data-date="${date}"
       aria-label="${esc(`${fmtMDW(date)} ${c.label}${viol ? ' · 금주 요일 위반' : ''}`)}" aria-pressed="${date === view.selected}">
@@ -98,7 +98,7 @@ export function render(root, d, ctx) {
           <div class="legend">
             <span><i class="st-sober">0</i>안 마심</span><span><i class="st-planned">✓</i>계획대로</span><span><i class="st-drank">4</i>계획 없이 마심</span>
             <span><i class="st-over">▲</i>초과</span><span><i class="st-heavy">■</i>과음</span><span><i class="st-none"></i>미입력</span>
-            <span><i class="st-future" style="color:var(--primary)">•</i>마실 날</span><span><i class="st-none" style="position:relative"><b class="viol"></b></i>금주 요일 위반</span>
+            <span><i class="st-future" style="color:var(--primary)">•</i>음주 계획</span><span><i class="st-none" style="position:relative"><b class="viol"></b></i>금주 요일 위반</span>
             <span>숫자 = 마신 양(${esc(R.UNITS[u].label)})</span>
           </div>
           <div class="legend"><span>주 칸: 음주일/목표 · 끝난 주 ○ 달성 · △ 미달성 · – 판정 보류(미입력 3일 이상) · 진행 중인 주 … (이미 넘었으면 △)</span></div>

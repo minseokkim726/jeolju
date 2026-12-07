@@ -103,18 +103,31 @@ export async function init(today) {
     const { days } = await readAll(['days']);
     await write({ clear: ['days'], put: { days: R.migrateDaysV1toV2(days), meta: [{ ...meta, schemaVersion: R.SCHEMA_VERSION }] } });
   }
+  await migrateWeekPlansOnce();
   return { firstRun: !(hasSettings && s.onboarded) };
+}
+
+// v1.5 예전 주간 계획의 "마실 날"(오늘 이후)을 그날 상한 계획으로 옮긴다. 한 번만(meta.weekPlansMigrated).
+// 옮긴 뒤 사용자가 그 계획을 지워도 다시 생기지 않게 표시를 남긴다. weekPlans 저장소는 지우지 않는다(백업 호환).
+async function migrateWeekPlansOnce(now = new Date()) {
+  const all = await readAll(['days', 'weekPlans', 'goals', 'settings', 'meta']);
+  const meta = all.meta.find((m) => m.id === 'meta') || { id: 'meta', schemaVersion: R.SCHEMA_VERSION };
+  if (meta.weekPlansMigrated) return;
+  const s = settingsOf(all.settings);
+  const daysMap = {};
+  for (const d of all.days) daysMap[d.date] = d;
+  const moved = R.migrateWeekPlans(all.weekPlans, daysMap, all.goals, s, R.logicalToday(now, R.cutoffOf(s)), now.toISOString());
+  await write({ put: { days: moved, meta: [{ ...meta, weekPlansMigrated: true }] } });
 }
 
 // 화면이 쓰는 전체 데이터
 export async function load() {
-  const all = await readAll();
+  // v1.5: weekPlans는 읽지 않는다(음주 계획 = 그날 day.plan)
+  const all = await readAll(['days', 'goals', 'settings']);
   const daysMap = {};
   for (const d of all.days) daysMap[d.date] = d;
-  const weekPlans = {};
-  for (const w of all.weekPlans) weekPlans[w.weekStart] = w;
   const settings = settingsOf(all.settings);
-  return { days: daysMap, daysList: all.days, goals: R.sortGoals(all.goals, R.wsoOf(settings)), weekPlans, settings, demo: DEMO };
+  return { days: daysMap, daysList: all.days, goals: R.sortGoals(all.goals, R.wsoOf(settings)), settings, demo: DEMO };
 }
 
 async function getDay(date) {
@@ -177,17 +190,13 @@ export async function replaceGoals(rows) {
   await write({ clear: ['goals'], put: { goals: items } });
 }
 
-export async function saveWeekPlan(weekStart, plannedDays, skipped = false) {
-  await write({ put: { weekPlans: [{ weekStart, plannedDays: [...plannedDays].sort(), skipped, createdAt: new Date().toISOString() }] } });
-}
-
-// v1.4 한 주 시작 바꾸기: 설정과 함께 주간 계획을 새 기준으로 다시 묶는다(한 트랜잭션). 기록·목표는 그대로
+// v1.4 한 주 시작 바꾸기(한 트랜잭션). 기록은 그대로. 새 기준에서 같은 주가 된 목표 줄은 정리한다(v1.4.1)
+// v1.5: 주간 계획(weekPlans)은 더 이상 쓰지 않으므로 다시 묶지 않는다(음주 계획은 날짜별 day.plan이라 주 기준과 무관)
 export async function setWeekStart(wso) {
-  const all = await readAll(['settings', 'weekPlans', 'goals']);
+  const all = await readAll(['settings', 'goals']);
   const s = settingsOf(all.settings);
   const v = wso === 0 ? 0 : 1;
-  // 새 기준에서 같은 주가 된 목표 줄도 정리한다(v1.4.1)
-  await write({ clear: ['weekPlans'], del: { goals: R.dedupeGoals(all.goals, v).removeIds }, put: { settings: [{ id: 'settings', ...s, weekStartsOn: v }], weekPlans: R.regroupWeekPlans(all.weekPlans, v) } });
+  await write({ del: { goals: R.dedupeGoals(all.goals, v).removeIds }, put: { settings: [{ id: 'settings', ...s, weekStartsOn: v }] } });
 }
 
 export async function saveSettings(patch) {
@@ -213,13 +222,15 @@ export async function importData(obj, dbName = DB_NAME) {
   const d = obj.data;
   const { id, ...s } = d.settings;
   const days = obj.schemaVersion < 2 ? R.migrateDaysV1toV2(d.days) : d.days;
+  // v1.5 백업이 이미 옮기기를 마친 것이면 그 표시를 이어받는다(지운 계획이 다시 생기지 않게). 옛 백업이면 다음 시작 때 옮긴다
+  const bm = (Array.isArray(d.meta) ? d.meta : []).find((m) => m && m.id === 'meta');
   try {
     await write({
       clear: STORES,
       put: {
         days, goals: R.dedupeGoals(d.goals, R.wsoOf(withDefaults(s))).keep, weekPlans: d.weekPlans,
         settings: [{ id: 'settings', ...withDefaults(s) }],
-        meta: [{ id: 'meta', schemaVersion: R.SCHEMA_VERSION }],
+        meta: [{ id: 'meta', schemaVersion: R.SCHEMA_VERSION, ...(bm && bm.weekPlansMigrated ? { weekPlansMigrated: true } : {}) }],
       },
     }, dbName);
   } catch (e) {

@@ -42,7 +42,10 @@ import * as R from './js/rules.js';
 import * as ST from './js/stats.js';
 import { makeSample } from './js/sample.js';
 import { APP_VERSION } from './js/version.js';
-import { projectLine } from './js/screens/today.js';
+import { projectLine, render as renderToday } from './js/screens/today.js';
+import { render as renderGoals } from './js/screens/goals.js';
+import { render as renderCal } from './js/screens/calendar.js';
+import { weekStripHtml } from './js/screens/shared.js';
 
 const rows = document.getElementById('rows');
 let pass = 0, fail = 0;
@@ -281,14 +284,10 @@ run('제안', () => {
   eq('1주만 미달성 → 없음', R.goalSuggestion(once, G2, S, '2026-11-23'), null);
 });
 
-run('주간 계획 카드', () => {
-  group('주간 계획 카드 띄우는 때');
-  eq('월요일, 계획 없음 → 이번 주', R.weekPlanPrompt({}, '2026-11-23', 9), '2026-11-23');
-  eq('화요일, 계획 없음 → 이번 주', R.weekPlanPrompt({}, '2026-11-24', 20), '2026-11-23');
-  eq('수요일 → 없음', R.weekPlanPrompt({}, '2026-11-25', 9), null);
-  eq('월요일, 이미 정함 → 없음', R.weekPlanPrompt({ '2026-11-23': { plannedDays: [] } }, '2026-11-23', 9), null);
-  eq('일요일 19시 → 다음 주', R.weekPlanPrompt({}, '2026-11-22', 19), '2026-11-23');
-  eq('일요일 10시 → 없음', R.weekPlanPrompt({}, '2026-11-22', 10), null);
+run('주간 계획 카드(v1.5 사용 안 함)', () => {
+  group('v1.5 주간 계획 카드("마실 날" 찍기)는 없앰');
+  eq('weekPlanPrompt 없음(오늘 화면 주간 계획 카드 사용 중지)', typeof R.weekPlanPrompt, 'undefined');
+  eq('regroupWeekPlans 없음(주간 계획을 더 이상 다시 묶지 않음)', typeof R.regroupWeekPlans, 'undefined');
 });
 
 run('상한 정하기 안내', () => {
@@ -591,17 +590,6 @@ run('v1.4 같은 기록 일/월 판정', () => {
   eq('CSV 주 목표도 주 기준을 따름(일 기준 11/22 행)', R.buildCsv([D['2026-11-22']], [goal('2026-11-02', 3), goal('2026-11-23', 1)], S0).split('\r\n')[1].split(',')[17], '1');
 });
 
-run('v1.4 주간 계획 카드', () => {
-  group('v1.4 주간 계획 카드(일 시작: 일·월요일, 토요일 저녁)');
-  eq('일요일, 계획 없음 → 이번 주(11/22)', R.weekPlanPrompt({}, '2026-11-22', 9, 0), '2026-11-22');
-  eq('월요일 → 이번 주(11/22)', R.weekPlanPrompt({}, '2026-11-23', 9, 0), '2026-11-22');
-  eq('화요일 → 없음', R.weekPlanPrompt({}, '2026-11-24', 9, 0), null);
-  eq('토요일 19시 → 다음 주(11/29)', R.weekPlanPrompt({}, '2026-11-28', 19, 0), '2026-11-29');
-  eq('토요일 10시 → 없음', R.weekPlanPrompt({}, '2026-11-28', 10, 0), null);
-  eq('일요일, 이미 정함 → 없음', R.weekPlanPrompt({ '2026-11-22': { plannedDays: [] } }, '2026-11-22', 9, 0), null);
-  eq('마실 날만 옮겨 온 주(auto) → 카드 뜸', R.weekPlanPrompt({ '2026-11-22': { plannedDays: ['2026-11-27'], auto: true } }, '2026-11-22', 9, 0), '2026-11-22');
-});
-
 run('v1.4 목표 이력', () => {
   group('v1.4 목표 이력: 그 날짜가 들어 있는 주부터 적용');
   const G = [goal('2026-11-02', 3), goal('2026-11-16', 2), goal('2026-12-07', 1)]; // 월요일 날짜(예전 데이터)
@@ -620,19 +608,14 @@ run('v1.4 목표 이력', () => {
   eq('3주 연속 달성 제안: 일 기준 → 낮추기', R.goalSuggestion(days(fill('2026-11-01', '2026-11-21', 0)), [goal('2026-11-01', 3)], S0, '2026-11-22'), { kind: 'lower', from: 3, to: 2 });
 });
 
-run('v1.4 주간 계획 다시 묶기', () => {
-  group('v1.4 주 시작을 바꿔도 찍어 둔 마실 날이 남음');
+run('v1.5 예전 주간 계획 백업', () => {
+  group('v1.5 weekPlans는 백업 호환을 위해 그대로 받음');
   const plans = [
-    { weekStart: '2026-11-16', plannedDays: [], skipped: true, createdAt: '2026-11-16T09:00:00Z' },
-    { weekStart: '2026-11-23', plannedDays: ['2026-11-27', '2026-11-29'], skipped: false, createdAt: '2026-11-23T09:00:00Z' },
+    { weekStart: '2026-11-15', plannedDays: [], skipped: true, auto: false, createdAt: '2026-11-16T09:00:00Z' },
+    { weekStart: '2026-11-22', plannedDays: ['2026-11-27'], skipped: false, auto: false, createdAt: '2026-11-23T09:00:00Z' },
   ];
-  const to0 = R.regroupWeekPlans(plans, 0);
-  eq('월→일: 주 키·마실 날·건너뛰기·auto', to0.map((w) => [w.weekStart, w.plannedDays, w.skipped, w.auto]), [['2026-11-15', [], true, false], ['2026-11-22', ['2026-11-27'], false, false], ['2026-11-29', ['2026-11-29'], false, true]]);
-  eq('월→일: 마실 날 모두 남음', to0.flatMap((w) => w.plannedDays), ['2026-11-27', '2026-11-29']);
-  const back = R.regroupWeekPlans(to0, 1);
-  eq('일→월로 되돌리면 원래대로', back.map((w) => [w.weekStart, w.plannedDays, w.skipped, w.auto]), [['2026-11-16', [], true, false], ['2026-11-23', ['2026-11-27', '2026-11-29'], false, false]]);
-  eq('같은 기준으로 다시 묶어도 그대로', R.regroupWeekPlans(plans, 1).map((w) => [w.weekStart, w.plannedDays, w.skipped]), [['2026-11-16', [], true], ['2026-11-23', ['2026-11-27', '2026-11-29'], false]]);
-  eq('백업 형식 검사 통과', R.validateBackup({ app: 'jeolju', schemaVersion: 2, data: { days: [], goals: [], weekPlans: to0, settings: {}, meta: [] } }).ok, true);
+  eq('예전 주간 계획이 든 백업 형식 검사 통과', R.validateBackup({ app: 'jeolju', schemaVersion: 2, data: { days: [], goals: [], weekPlans: plans, settings: {}, meta: [] } }).ok, true);
+  eq('weekPlans가 빠진 백업은 그대로 거절(형식 유지)', R.validateBackup({ app: 'jeolju', schemaVersion: 2, data: { days: [], goals: [], settings: {}, meta: [] } }).ok, false);
 });
 
 run('v1.4 하루 시작 시각', () => {
@@ -706,6 +689,129 @@ run('v1.4.1 저장·정리', () => {
   const sig = (goals) => weeks.map((w) => { const e = R.weekEval(D, goals, w, S0, '2026-11-30'); return [e.goal && e.goal.id, e.status]; });
   eq('정리 전후 주별 목표·판정 같음', sig(dd.keep), sig(dup));
   eq('11/22 주 판정은 새 목표(주 2회) 기준', R.weekEval(D, dd.keep, '2026-11-22', S0, '2026-11-30').goal.weeklyDrinkDaysMax, 2);
+});
+
+// ---------- v1.5 이번 주 음주 계획 ----------
+const PL = (limitG, extra = {}) => ({ plan: { limitG, homeBy: '23:00', altNonAlc: false, note: '', createdAt: '2026-12-01T00:00:00Z', ...extra } });
+// 오늘 12/8(화). 12/6 일: 계획 4잔·실제 5잔 / 12/7 월: 계획 없이 안 마심 / 12/9·12/10·12/11 계획 / 12/13 일(다음 주 일 기준) 계획
+const WP_D = days({
+  '2026-12-06': { status: 'drank', alcoholG: 32.5, drinks: [{ type: 'soju', count: 5 }], ...PL(26) },
+  '2026-12-07': 0,
+  '2026-12-09': PL(26, { altNonAlc: true }),
+  '2026-12-10': PL(19.5, { homeBy: null }),
+  '2026-12-11': PL(26),
+  '2026-12-13': PL(13),
+});
+const WP_G = [goal('2026-11-01', 2)];
+
+run('v1.5 이번 주 음주 계획 목록', () => {
+  group('v1.5 이번 주 음주 계획: 있음/없음/지난 날, 일·월 시작');
+  const rows0 = R.weekPlanRows(WP_D, R.weekStartOf('2026-12-08', 0), '2026-12-08');
+  eq('일 시작: 12/6~12/12 일곱 줄', rows0.map((r) => r.date), R.dateRange('2026-12-06', '2026-12-12'));
+  eq('일 시작: 종류', rows0.map((r) => r.kind), ['past', 'pastNone', 'empty', 'plan', 'plan', 'plan', 'empty']);
+  eq('지난 날은 넣기·고치기 없음, 오늘부터 가능', rows0.map((r) => r.editable), [false, false, true, true, true, true, true]);
+  eq('오늘 표시는 12/8 한 줄', rows0.filter((r) => r.isToday).map((r) => r.date), ['2026-12-08']);
+  const rows1 = R.weekPlanRows(WP_D, R.weekStartOf('2026-12-08', 1), '2026-12-08');
+  eq('월 시작: 12/7~12/13, 12/13(일) 계획 포함', [rows1[0].date, rows1[6].date, rows1.map((r) => r.kind)], ['2026-12-07', '2026-12-13', ['pastNone', 'empty', 'plan', 'plan', 'plan', 'empty', 'plan']]);
+  const s0 = R.weekPlanSummary(WP_D, WP_G, '2026-12-06');
+  eq('일 시작 계획 4일(지난 12/6 포함) · 목표 2회 → 2일 많음', [s0.count, s0.goal.weeklyDrinkDaysMax, s0.over], [4, 2, 2]);
+  eq('월 시작 계획 4일(12/9·10·11·13)', R.weekPlanSummary(WP_D, WP_G, '2026-12-07').count, 4);
+  eq('목표 이하면 넘침 0', R.weekPlanSummary(days({ '2026-12-09': PL(26) }), WP_G, '2026-12-06').over, 0);
+  eq('계획 줄 글: 소주 4잔 · 23:00 귀가 · 무알콜 교대', R.planText(WP_D['2026-12-09'].plan, 'soju'), '소주 4잔 · 23:00 귀가 · 무알콜 교대');
+  eq('귀가 시각 없는 계획: 소주 3잔', R.planText(WP_D['2026-12-10'].plan, 'soju'), '소주 3잔');
+  eq('지난 날(계획 4잔·5잔) → 계획 4잔 → 실제 5잔 ▲', R.pastPlanText(WP_D['2026-12-06'], S), '계획 4잔 → 실제 5잔 ▲');
+  eq('지난 날 계획 없음 → –', R.pastPlanText(WP_D['2026-12-07'], S), '–');
+  eq('지난 날 계획대로 → ✓ / 안 마심 → ○ / 미입력', [
+    R.pastPlanText(days({ x: { status: 'drank', alcoholG: 19.5, ...PL(26) } }).x, S),
+    R.pastPlanText(days({ x: { status: 'sober', ...PL(26) } }).x, S),
+    R.pastPlanText(days({ x: PL(26) }).x, S),
+  ], ['계획 4잔 → 실제 3잔 ✓', '계획 4잔 → 안 마심 ○', '계획 4잔 → 미입력']);
+  group('v1.5 하루 시작 시각 경계');
+  const t6 = R.logicalToday(at(2026, 12, 8, 3), 6), t0 = R.logicalToday(at(2026, 12, 8, 3), 0);
+  eq('12/8 03:00, 6시 기준 → 오늘은 12/7: 12/7 넣기 가능', [t6, R.weekPlanRows(WP_D, '2026-12-06', t6)[1].editable], ['2026-12-07', true]);
+  eq('12/8 03:00, 0시 기준 → 오늘은 12/8: 12/7은 지난 날', [t0, R.weekPlanRows(WP_D, '2026-12-06', t0)[1].editable], ['2026-12-08', false]);
+  eq('12/13 05:59(6시 기준) → 아직 12/12, 일 시작 주는 12/6 주', R.weekStartOf(R.logicalToday(at(2026, 12, 13, 5, 59), 6), 0), '2026-12-06');
+  group('v1.5 다음 주 계획');
+  const next = R.weekPlanRows(WP_D, '2026-12-13', '2026-12-08');
+  eq('다음 주(12/13~): 모두 넣기·고치기 가능, 12/13 계획 있음', [next.every((r) => r.editable), next[0].kind, next[1].kind], [true, 'plan', 'empty']);
+});
+
+run('v1.5 목표 탭 카드', () => {
+  group('v1.5 목표 탭 "이번 주 음주 계획" 화면');
+  const d = { days: WP_D, goals: WP_G, settings: { ...S0, onboarded: true }, today: '2026-12-08', now: at(2026, 12, 8, 10) };
+  let refreshed = 0;
+  const ctx = { param: null, go() {}, refresh() { refreshed++; renderGoals(box, d, ctx); } };
+  const box = document.createElement('div');
+  renderGoals(box, d, ctx);
+  const card = box.querySelector('[data-el="weekplan"]');
+  const cards = [...box.querySelectorAll('.page > .card')];
+  eq('카드 위치: 현재 목표 카드 바로 아래', cards.indexOf(card) - cards.findIndex((c) => c.textContent.includes('현재 목표')), 1);
+  eq('제목·오른쪽 한 줄', [card.querySelector('.h2').textContent, card.querySelector('.wp-count').textContent], ['이번 주 음주 계획 (12/6~12/12)', '계획 4일 / 목표 주 2회 이하']);
+  eq('넘침 한 줄', card.querySelector('[data-el="wpover"]').textContent, '목표보다 2일 많아요.');
+  const row = (date) => card.querySelector(`[data-wprow="${date}"]`);
+  eq('계획 있는 날: 글 + [고치기](상한 정하기를 그 날짜로, 목표로 돌아옴)', [row('2026-12-09').textContent.includes('수 12/9'), row('2026-12-09').textContent.includes('소주 4잔 · 23:00 귀가 · 무알콜 교대'), row('2026-12-09').querySelector('a').textContent, row('2026-12-09').querySelector('a').getAttribute('href')], [true, true, '고치기', '#/plan/2026-12-09/goals']);
+  eq('계획 없는 날(오늘): 계획 없음 + [+ 계획 넣기]', [row('2026-12-08').textContent.includes('계획 없음'), row('2026-12-08').querySelector('a').textContent, row('2026-12-08').querySelector('a').getAttribute('href')], [true, '+ 계획 넣기', '#/plan/2026-12-08/goals']);
+  eq('지난 날: 결과 한 줄, 버튼 없음', [row('2026-12-06').textContent.includes('계획 4잔 → 실제 5잔 ▲'), row('2026-12-06').querySelectorAll('a,button').length, row('2026-12-07').textContent.includes('–'), row('2026-12-07').querySelectorAll('a,button').length], [true, 0, true, 0]);
+  eq('다음 주는 처음엔 접힘', !!box.querySelector('[data-el="wpnext"]'), false);
+  box.querySelector('[data-act="wp-next"]').click();
+  const nx = box.querySelector('[data-el="wpnext"]');
+  eq('[다음 주 계획 보기] → 12/13~12/19 일곱 줄, 모두 버튼 있음', [refreshed, nx && nx.querySelectorAll('[data-wprow]').length, nx && [...nx.querySelectorAll('[data-wprow]')].every((r) => r.querySelector('a'))], [1, 7, true]);
+  eq('다음 주 12/13 [고치기] · 12/14 [+ 계획 넣기]', [nx.querySelector('[data-wprow="2026-12-13"] a').textContent, nx.querySelector('[data-wprow="2026-12-14"] a').getAttribute('href')], ['고치기', '#/plan/2026-12-14/goals']);
+  box.querySelector('[data-act="wp-next"]').click(); // 다시 접어 둠(다른 시험에 영향 없게)
+  const box1 = document.createElement('div');
+  renderGoals(box1, { ...d, settings: { ...S, onboarded: true } }, ctx);
+  eq('월 시작이면 12/7~12/13', box1.querySelector('[data-el="weekplan"] .h2').textContent, '이번 주 음주 계획 (12/7~12/13)');
+});
+
+run('v1.5 띠·달력 계획 표시', () => {
+  group('v1.5 띠·달력의 계획 표시는 day.plan 기준');
+  const d = { days: WP_D, goals: WP_G, settings: S0, today: '2026-12-08', now: at(2026, 12, 8, 10) };
+  const strip = document.createElement('div');
+  strip.innerHTML = weekStripHtml(d, '2026-12-06', R.plannedDates(WP_D, '2026-12-06'));
+  const planned = [...strip.querySelectorAll('.strip-day')].filter((x) => x.querySelector('.dot.is-planned')).map((x) => x.querySelector('.dd').textContent);
+  eq('띠: 계획 있는 날(6·9·10·11)에 점', planned, ['6', '9', '10', '11']);
+  eq('띠 읽기 글: 음주 계획', strip.querySelector('.strip-day:nth-child(4)').getAttribute('aria-label').includes('음주 계획'), true);
+  const cal = document.createElement('div');
+  renderCal(cal, d, { param: '2026-12', go() {}, refresh() {} });
+  const dot = (date) => cal.querySelector(`[data-date="${date}"] .s`).textContent;
+  eq('달력: 미래 계획 날만 • (12/9·10·11·13), 계획 없는 12/12는 빈칸', ['2026-12-09', '2026-12-10', '2026-12-11', '2026-12-12', '2026-12-13'].map(dot), ['•', '•', '•', '', '•']);
+  eq('달력: 예전 주간 계획(weekPlans)은 보지 않음', (() => { const c2 = document.createElement('div'); renderCal(c2, { ...d, weekPlans: { '2026-12-06': { plannedDays: ['2026-12-12'] } } }, { param: '2026-12', go() {}, refresh() {} }); return c2.querySelector('[data-date="2026-12-12"] .s').textContent; })(), '');
+  eq('범례 글자: 음주 계획', [...cal.querySelectorAll('.legend span')].some((x) => x.textContent === '•음주 계획'), true);
+  const today = document.createElement('div');
+  document.body.appendChild(today); // 오늘 화면은 붙여서 그린 뒤 바로 뗀다
+  try {
+    renderToday(today, { ...d, days: { ...WP_D } }, { param: null, go() {}, refresh() {} });
+    eq('오늘 화면: 주간 계획 카드 없음', [!!today.querySelector('[data-el="weekplan"]'), today.textContent.includes('마실 날이 정해져 있나요')], [false, false]);
+    eq('오늘 화면: 오늘 술자리 카드 [술자리 전: 상한 정하기] 그대로', !!today.querySelector('.today-plan a[href="#/plan/2026-12-08"]'), true);
+  } finally { today.remove(); }
+});
+
+run('v1.5 주간 계획 옮기기', () => {
+  group('v1.5 예전 weekPlans의 마실 날 → day.plan');
+  const G = [goal('2026-11-01', 2, { defaultLimitG: 19.5 }), goal('2026-12-13', 1, { defaultLimitG: 13 })];
+  const plans = [
+    { weekStart: '2026-11-29', plannedDays: ['2026-12-03'], skipped: false, createdAt: '2026-11-29T00:00:00Z' },
+    { weekStart: '2026-12-06', plannedDays: ['2026-12-07', '2026-12-08', '2026-12-10', '2026-12-11'], skipped: false, createdAt: '2026-12-06T00:00:00Z' },
+    { weekStart: '2026-12-13', plannedDays: ['2026-12-15', 'x'], skipped: false, createdAt: '2026-12-06T00:00:00Z' },
+  ];
+  const D = days({ '2026-12-10': PL(32.5, { note: '내가 정함' }), '2026-12-11': { weightKg: 70.2, condition: 3 } });
+  const iso = '2026-12-08T01:00:00.000Z';
+  const out = R.migrateWeekPlans(plans, D, G, S0, '2026-12-08', iso);
+  eq('옮긴 날: 오늘 12/8 · 12/11 · 12/15 (지난 12/3·12/7 안 옮김, 이미 계획 있는 12/10 그대로)', out.map((x) => x.date), ['2026-12-08', '2026-12-11', '2026-12-15']);
+  eq('기본값: 그 주 목표 술자리 상한 · 23:00 · 무알콜 끔 · 옮김 표시', out[0].plan, { limitG: 19.5, homeBy: '23:00', altNonAlc: false, note: '주간 계획에서 옮김', createdAt: iso });
+  eq('다음 주 날짜는 그 주 목표의 기본값(13g)', out[2].plan.limitG, 13);
+  eq('기존 기록(체중·컨디션)은 그대로', [out[1].weightKg, out[1].condition, out[1].status], [70.2, 3, 'none']);
+  eq('입력 기록은 바꾸지 않음', [D['2026-12-11'].plan, D['2026-12-10'].plan.note], [null, '내가 정함']);
+  const D2 = { ...D };
+  for (const x of out) D2[x.date] = x;
+  eq('두 번 실행해도 같음(더 옮길 것 없음)', R.migrateWeekPlans(plans, D2, G, S0, '2026-12-08', iso), []);
+  eq('객체 형태(주 시작 → 계획)도 받음', R.migrateWeekPlans({ '2026-12-06': plans[1] }, D, G, S0, '2026-12-08', iso).map((x) => x.date), ['2026-12-08', '2026-12-11']);
+  eq('weekPlans 없음 → 없음', [R.migrateWeekPlans([], D, G, S0, '2026-12-08').length, R.migrateWeekPlans(undefined, D, G, S0, '2026-12-08').length], [0, 0]);
+  eq('목표 없음 → 기본 목표 상한(26g)', R.migrateWeekPlans([plans[1]], {}, [], S0, '2026-12-08', iso)[0].plan.limitG, R.DEFAULT_GOAL.defaultLimitG);
+  const H = days({ '2026-11-20': { status: 'drank', alcoholG: 26, ...PL(26) }, '2026-11-21': 30, '2026-11-22': 0, '2026-11-23': { status: 'drank', alcoholG: 40, ...PL(26) } });
+  const H2 = { ...H };
+  for (const x of R.migrateWeekPlans([{ weekStart: '2026-12-06', plannedDays: ['2026-12-09', '2026-12-10'] }], H, G, S0, '2026-12-08', iso)) H2[x.date] = x;
+  eq('통계 "술자리 계획" 비교는 옮긴 뒤에도 그대로(12월 말까지)', ST.planCompare(H2, S0, '2026-11-01', '2026-12-31'), ST.planCompare(H, S0, '2026-11-01', '2026-12-31'));
 });
 
 async function finish() {

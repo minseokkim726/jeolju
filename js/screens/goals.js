@@ -1,7 +1,7 @@
-// 목표: 장기 목표 · 제안 카드 · 현재 목표와 이번 주 진행 · 다음 단계 · 목표 이력
+// 목표: 장기 목표 · 제안 카드 · 현재 목표와 이번 주 진행 · 이번 주 음주 계획(v1.5) · 다음 단계 · 목표 이력
 import * as repo from '../repo.js';
 import * as R from '../rules.js';
-import { esc, WD, fmtMD, fmtMDWp } from '../format.js';
+import { esc, WD, fmtMD, fmtMDWp, fmtWeek } from '../format.js';
 import { toast, ask } from './shared.js';
 import { projectLine } from './today.js';
 
@@ -36,6 +36,31 @@ export function periodAchievement(d, p) {
   return { done, total };
 }
 
+// v1.5 "다음 주 계획 보기" 펼침 상태(화면을 다시 그려도 유지)
+const view = { nextOpen: false };
+
+// 한 주 7줄. 오늘 이후는 [+ 계획 넣기]/[고치기](상한 정하기 화면을 그 날짜로), 지난 날은 결과만
+export function planRowsHtml(d, ws) {
+  const s = d.settings;
+  return R.weekPlanRows(d.days, ws, d.today).map((r) => {
+    const label = `${WD[R.weekdayIdx(r.date)]} ${fmtMD(r.date)}`;
+    const href = `#/plan/${r.date}/goals`;
+    let body, btn = '';
+    if (r.past) body = `<span class="${r.plan ? '' : 'small'}">${esc(R.pastPlanText(d.days[r.date], s))}</span>`;
+    else if (r.plan) { body = `<span>${esc(R.planText(r.plan, s.unit))}</span>`; btn = `<a class="btn small outline" href="${href}">고치기</a>`; }
+    else { body = '<span class="small">계획 없음</span>'; btn = `<a class="btn small" href="${href}">+ 계획 넣기</a>`; }
+    return `<div class="list-row wp-row ${r.past ? 'is-past' : ''} ${r.isToday ? 'is-today' : ''}" data-wprow="${r.date}" data-kind="${r.kind}">
+      <span class="wp-main"><b class="wp-date">${esc(label)}${r.isToday ? ' <span class="tiny">오늘</span>' : ''}</b>${body}</span>${btn ? `<span class="btns">${btn}</span>` : ''}</div>`;
+  }).join('');
+}
+function planSummaryHtml(d, ws) {
+  const sum = R.weekPlanSummary(d.days, d.goals, ws);
+  return {
+    head: `계획 ${sum.count}일${sum.goal ? ` / 목표 주 ${sum.goal.weeklyDrinkDaysMax}회 이하` : ''}`,
+    over: sum.over ? `<div class="small tone-warn" data-el="wpover">목표보다 ${sum.over}일 많아요.</div>` : '',
+  };
+}
+
 export function render(root, d, ctx) {
   const s = d.settings;
   const u = s.unit;
@@ -47,6 +72,9 @@ export function render(root, d, ctx) {
   const future = R.futureGoals(d.goals, d.today, wso);
   const periods = R.goalPeriods(d.goals, wso).filter((p) => p.from <= curWs).reverse();
   const it = ev.items || {};
+  const nextWs = R.addDays(curWs, 7);
+  const ps = planSummaryHtml(d, curWs);
+  const pn = planSummaryHtml(d, nextWs);
 
   let sugHtml = '';
   if (sug) {
@@ -81,6 +109,17 @@ export function render(root, d, ctx) {
         ${ev.missing >= 3 ? `<div class="small">미입력 ${ev.missing}일 — 3일 이상이면 판정 보류예요.</div>` : ''}
         <a class="btn outline" href="#/goal/new">목표 바꾸기</a>
       </div>` : '<div class="card"><div class="small">목표가 없어요.</div><a class="btn outline" href="#/goal/new">목표 정하기</a></div>'}
+      <div class="card week-plan" data-el="weekplan">
+        <div class="row center wp-head"><div class="h2">이번 주 음주 계획 (${esc(fmtWeek(curWs))})</div><span class="small wp-count">${esc(ps.head)}</span></div>
+        ${ps.over}
+        <div class="wp-list">${planRowsHtml(d, curWs)}</div>
+        <button type="button" class="btn link" data-act="wp-next" aria-expanded="${view.nextOpen}">${view.nextOpen ? '다음 주 계획 접기' : '다음 주 계획 보기'}</button>
+        ${view.nextOpen ? `<div data-el="wpnext">
+          <div class="row center wp-head"><div class="h2" style="font-size:16px">다음 주 (${esc(fmtWeek(nextWs))})</div><span class="small wp-count">${esc(pn.head)}</span></div>
+          ${pn.over}
+          <div class="wp-list">${planRowsHtml(d, nextWs)}</div>
+        </div>` : ''}
+      </div>
       <div class="card">
         <div class="h2">다음 단계</div>
         ${future.length ? future.map((g) => `<div class="list-row"><span>${esc(fmtMDWp(R.weekStartOf(g.effectiveFrom, wso)))}부터 ${esc(goalSummary(g, u))}</span>
@@ -102,6 +141,7 @@ export function render(root, d, ctx) {
     </div>`;
 
   const q = (sel) => root.querySelector(sel);
+  q('[data-act="wp-next"]').addEventListener('click', () => { view.nextOpen = !view.nextOpen; ctx.refresh(); });
   q('[data-act="long-edit"]').addEventListener('click', () => {
     const box = q('[data-el="long"]');
     box.innerHTML = `<label class="label-strong" for="lt">장기 목표 한 줄</label>

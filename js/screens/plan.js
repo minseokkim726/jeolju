@@ -8,7 +8,10 @@ export function render(root, d, ctx) {
   const s = d.settings;
   let u = inputUnit.get(s.unit); // [잔 | 병] 전환
   const quick = () => (u === 'soju_bottle' ? [0.5, 1, 1.5, 2] : [2, 3, 4, 5]);
-  let date = R.isDateStr(ctx.param) ? ctx.param : d.today;
+  // 주소: #/plan/날짜 또는 #/plan/날짜/goals(v1.5 목표 탭 "이번 주 음주 계획"에서 열면 저장·삭제 후 목표 탭으로 돌아감)
+  const [pDate, from] = String(ctx.param || '').split('/');
+  const fromGoals = from === 'goals';
+  let date = R.isDateStr(pDate) ? pDate : d.today;
   const cur = (d.days[date] && d.days[date].plan) || null;
   const goal = R.goalForWeek(d.goals, R.weekStartOf(date, R.wsoOf(s))) || R.DEFAULT_GOAL;
   const st = {
@@ -19,13 +22,13 @@ export function render(root, d, ctx) {
 
   root.innerHTML = `
     <form class="page form" novalidate>
-      <div class="row"><a class="back" href="#/today">← 오늘</a></div>
+      <div class="row"><a class="back" href="#/${fromGoals ? 'goals' : 'today'}">← ${fromGoals ? '목표' : '오늘'}</a></div>
       <div class="h1">상한 정하기</div>
       <div class="sub">술자리 전에 정해 두면 다음 날 기록과 비교해 보여줘요.</div>
       <div class="card" style="gap:14px">
         <div class="field">
           <label for="pl-date">날짜</label>
-          <input id="pl-date" class="input" type="date" value="${date}" min="${R.addDays(d.today, -6)}">
+          <input id="pl-date" class="input" type="date" value="${date}" min="${fromGoals ? d.today : R.addDays(d.today, -6)}">
         </div>
         <div class="field">
           <div class="row center"><div class="label-strong" data-el="ulabel">상한 양</div>${unitToggleHtml(s.unit, u)}</div>
@@ -95,7 +98,7 @@ export function render(root, d, ctx) {
     if (!R.isDateStr(date)) { toast('날짜를 골라 주세요'); return; }
     await repo.savePlan(date, { limitG: st.limitG, homeBy: q('#pl-home').value || null, altNonAlc: q('#pl-alt').checked, note: q('#pl-note').value.trim() });
     toast(`${fmtMDW(date)} 상한을 저장했어요`);
-    ctx.go(date > d.today ? `cal/${date.slice(0, 7)}` : 'today');
+    ctx.go(fromGoals ? 'goals' : date > d.today ? `cal/${date.slice(0, 7)}` : 'today');
   }
   q('form').addEventListener('submit', (e) => { e.preventDefault(); save(); });
   q('[data-act="save"]').addEventListener('click', save);
@@ -103,8 +106,8 @@ export function render(root, d, ctx) {
   if (del) del.addEventListener('click', async () => {
     const ok = await ask({ title: '이 날 계획을 지울까요?', choices: [{ label: '삭제', value: true, kind: 'primary' }, { label: '취소', value: false }] });
     if (!ok) return;
-    await repo.deletePlan(ctx.param && R.isDateStr(ctx.param) ? ctx.param : d.today);
+    await repo.deletePlan(R.isDateStr(pDate) ? pDate : d.today);
     toast('계획을 지웠어요');
-    ctx.go('today');
+    ctx.go(fromGoals ? 'goals' : 'today');
   });
 }

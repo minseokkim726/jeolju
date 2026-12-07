@@ -1,15 +1,12 @@
-// 오늘(홈): 이번 주 띠 · 주간 계획 카드 · 오늘 아침 카드 · 오늘 술자리 카드 · 음주 기록 카드 · 작은 타일 · 백업 알림
-import * as repo from '../repo.js';
+// 오늘(홈): 이번 주 띠 · 오늘 아침 카드 · 오늘 술자리 카드 · 음주 기록 카드 · 작은 타일 · 백업 알림
 import * as R from '../rules.js';
-import { esc, WD, fmtWeek, fmtMD } from '../format.js';
-import { weekStripHtml, exportBackup, toast } from './shared.js';
+import { esc, fmtMD } from '../format.js';
+import { weekStripHtml, exportBackup } from './shared.js';
 import { mountRecord } from './recordCard.js';
 import { mountMorning } from './morningCard.js';
 
 // 기록 카드에서 고른 날짜(같은 날 안에서만 유지)
 const view = { date: null, forToday: null };
-// 주간 계획 카드에서 찍는 중인 날짜
-const wp = { weekStart: null, days: [] };
 
 export function weekLine(d, ev) {
   const s = d.settings;
@@ -45,35 +42,14 @@ export function goalText(g) {
   return `주 ${g.weeklyDrinkDaysMax}회 이하`;
 }
 
-function planCardHtml(d) {
-  const ws = R.weekPlanPrompt(d.weekPlans, d.today, d.now.getHours(), R.wsoOf(d.settings));
-  if (!ws) return '';
-  const goal = R.goalForWeek(d.goals, ws);
-  // 한 주 시작을 바꿔 옮겨 온 마실 날이 있으면 미리 찍혀 있게(v1.4)
-  if (wp.weekStart !== ws) { wp.weekStart = ws; wp.days = [...((d.weekPlans[ws] && d.weekPlans[ws].plannedDays) || [])]; }
-  const isNext = ws > d.today;
-  const max = goal ? goal.weeklyDrinkDaysMax : null;
-  const over = max != null && wp.days.length > max ? wp.days.length - max : 0;
-  return `<div class="card plan-week" data-el="weekplan">
-    <div class="h2">${isNext ? `다음 주(${fmtWeek(ws)})` : '이번 주'} 목표 ${esc(goalText(goal))}. 마실 날이 정해져 있나요?</div>
-    <div class="wd-chips" role="group" aria-label="마실 날 고르기">
-      ${R.weekDates(ws).map((date) => `<button type="button" class="wd-chip" data-wpday="${date}" aria-pressed="${wp.days.includes(date)}" ${date < d.today ? 'disabled' : ''}>${WD[R.weekdayIdx(date)]}<small>${Number(date.slice(8))}</small></button>`).join('')}
-    </div>
-    <div class="small tone-warn" data-el="wpover">${over ? `목표보다 ${over}일 많아요` : ''}</div>
-    <div class="btn-row">
-      <button type="button" class="btn primary" data-act="wp-save">정했어요</button>
-      <button type="button" class="btn" data-act="wp-skip">${isNext ? '다음 주는' : '이번 주는'} 건너뛰기</button>
-    </div>
-  </div>`;
-}
-
 export function render(root, d, ctx) {
   const s = d.settings;
   const u = s.unit;
   const ws = R.weekStartOf(d.today, R.wsoOf(s));
   const ev = R.weekEval(d.days, d.goals, ws, s, d.today);
   const goal = ev.goal;
-  const planned = (d.weekPlans[ws] && d.weekPlans[ws].plannedDays) || [];
+  // v1.5 띠의 계획 표시는 그날 상한 계획(day.plan)이 있는지로 본다
+  const planned = R.plannedDates(d.days, ws);
   if (view.forToday !== d.today || !view.date) { view.date = R.defaultEntryDate(d.now, d.days, s); view.forToday = d.today; }
   const todayDay = d.days[d.today];
   const plan = todayDay && todayDay.plan;
@@ -99,7 +75,6 @@ export function render(root, d, ctx) {
         ${weekStripHtml(d, ws, planned)}
         <div class="week-line">${esc(weekLine(d, ev))}</div>
       </div>
-      ${planCardHtml(d)}
       <div data-el="morning"></div>
       <div class="card today-plan">
         ${plan ? `<div class="row center"><div><div class="label-strong">오늘 술자리</div>
@@ -135,26 +110,4 @@ export function render(root, d, ctx) {
 
   const b = root.querySelector('[data-act="backup"]');
   if (b) b.addEventListener('click', async () => { if (await exportBackup(d.today)) ctx.refresh(); });
-
-  // 주간 계획 카드
-  const card = root.querySelector('[data-el="weekplan"]');
-  if (card) {
-    const max = R.goalForWeek(d.goals, wp.weekStart);
-    card.querySelectorAll('[data-wpday]').forEach((btn) => btn.addEventListener('click', () => {
-      const v = btn.dataset.wpday;
-      wp.days = wp.days.includes(v) ? wp.days.filter((x) => x !== v) : [...wp.days, v];
-      btn.setAttribute('aria-pressed', String(wp.days.includes(v)));
-      const over = max ? wp.days.length - max.weeklyDrinkDaysMax : 0;
-      card.querySelector('[data-el="wpover"]').textContent = over > 0 ? `목표보다 ${over}일 많아요` : '';
-    }));
-    card.querySelector('[data-act="wp-save"]').addEventListener('click', async () => {
-      await repo.saveWeekPlan(wp.weekStart, wp.days);
-      toast(wp.days.length ? `마실 날 ${wp.days.length}일을 찍어 뒀어요` : '이번 주는 마실 날 없이 시작해요');
-      ctx.refresh();
-    });
-    card.querySelector('[data-act="wp-skip"]').addEventListener('click', async () => {
-      await repo.saveWeekPlan(wp.weekStart, [], true);
-      ctx.refresh();
-    });
-  }
 }
